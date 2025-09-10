@@ -117,7 +117,8 @@ function toggleDrawingMode() {
     redraw();
 }
 
-function drawKochLine(p1, p2, depth, maxDepth) {
+// 修正: ratios配列を引数として受け取る
+function drawKochLine(p1, p2, depth, maxDepth, ratios) {
     if (depth === maxDepth) {
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
@@ -126,7 +127,8 @@ function drawKochLine(p1, p2, depth, maxDepth) {
         return;
     }
 
-    const ratio = ratioHistory[ratioHistory.length - (maxDepth - depth)];
+    // 修正: 引数から正しい比率を取得
+    const ratio = ratios[depth];
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
 
@@ -139,10 +141,11 @@ function drawKochLine(p1, p2, depth, maxDepth) {
         y: pA.y + (pB.x - pA.x) * Math.sin(angle) + (pB.y - pA.y) * Math.cos(angle)
     };
 
-    drawKochLine(p1, pA, depth + 1, maxDepth);
-    drawKochLine(pA, pC, depth + 1, maxDepth);
-    drawKochLine(pC, pB, depth + 1, maxDepth);
-    drawKochLine(pB, p2, depth + 1, maxDepth);
+    // 修正: 次の再帰呼び出しにratiosを渡す
+    drawKochLine(p1, pA, depth + 1, maxDepth, ratios);
+    drawKochLine(pA, pC, depth + 1, maxDepth, ratios);
+    drawKochLine(pC, pB, depth + 1, maxDepth, ratios);
+    drawKochLine(pB, p2, depth + 1, maxDepth, ratios);
 }
 
 function redraw() {
@@ -160,20 +163,22 @@ function redraw() {
         for (let d = 0; d <= currentDepth; d++) {
             ctx.strokeStyle = getColorByDepth(d);
             initialLines.forEach(line => {
+                // 修正: drawKochLineにratioHistoryを渡す
                 drawKochLine(
                     { x: line.x1, y: line.y1 },
                     { x: line.x2, y: line.y2 },
-                    0, d
+                    0, d, ratioHistory
                 );
             });
         }
     } else {
         ctx.strokeStyle = getColorByDepth(currentDepth);
         initialLines.forEach(line => {
+            // 修正: drawKochLineにratioHistoryを渡す
             drawKochLine(
                 { x: line.x1, y: line.y1 },
                 { x: line.x2, y: line.y2 },
-                0, currentDepth
+                0, currentDepth, ratioHistory
             );
         });
     }
@@ -285,7 +290,6 @@ canvas.addEventListener('wheel', (event) => {
         scale *= scaleFactor;
     }
 
-    // スケールを1.0以下に制限
     scale = Math.min(scale, 1.0);
     redraw();
 });
@@ -314,7 +318,6 @@ canvas.addEventListener('touchmove', (event) => {
         const scaleChange = currentDistance / initialDistance;
         scale = scale * scaleChange;
         
-        // スケールを1.0以下に制限
         scale = Math.min(scale, 1.0);
 
         initialDistance = currentDistance;
@@ -325,7 +328,6 @@ canvas.addEventListener('touchmove', (event) => {
 canvas.addEventListener('touchend', () => {
     initialDistance = null;
 });
-
 
 // 画像保存機能
 saveImageBtn.addEventListener('click', () => {
