@@ -11,6 +11,7 @@ const toggleModeBtn = document.getElementById('toggleMode');
 const paletteContainer = document.getElementById('palette-container');
 const generateRandomBtn = document.getElementById('generateRandomBtn');
 const saveImageBtn = document.getElementById('saveImage');
+const generateChaosFractalBtn = document.getElementById('generateChaosFractal');
 
 ctx.lineWidth = 1.5;
 ctx.lineCap = 'round';
@@ -20,13 +21,18 @@ let currentDepth = 0;
 const MAX_DEPTH = 8;
 let persistentMode = true;
 
-// 拡大縮小のための変数
 let scale = 1.0;
-
-// ピンチイン/アウトのための変数
 let initialDistance = null;
+let lastTouchPos = null;
+let offsetX = 0;
+let offsetY = 0;
 
-// HSVをRGBに変換するヘルパー関数
+const NUM_CHAOS_PATTERNS = 8;
+let chaosPatterns = [];
+let isChaosMode = false;
+
+let chaosSelectionMap = [];
+
 function hsvToRgb(h, s, v) {
     let r, g, b;
     const i = Math.floor(h * 6);
@@ -45,10 +51,7 @@ function hsvToRgb(h, s, v) {
     return `rgb(${Math.floor(r * 255)}, ${Math.floor(g * 255)}, ${Math.floor(b * 255)})`;
 }
 
-// 虹色パレットのHue値を定義
 const RAINBOW_HUES = [270, 240, 210, 190, 160, 110, 60, 30, 0];
-
-// オレンジグラデーションをより暗めからより明るめに調整
 const ORANGE_PALETTE = [
     hsvToRgb(30/360, 0.9, 0.4),
     hsvToRgb(30/360, 0.9, 0.5),
@@ -61,7 +64,6 @@ const ORANGE_PALETTE = [
     hsvToRgb(30/360, 0.9, 1.0)
 ];
 
-// ランダムカラーパレットを生成する関数
 function generateRandomPalette(steps, saturation, value) {
     const palette = [];
     const randomHues = Array.from({length: steps}, () => Math.random());
@@ -69,7 +71,6 @@ function generateRandomPalette(steps, saturation, value) {
         const j = Math.floor(Math.random() * (i + 1));
         [randomHues[i], randomHues[j]] = [randomHues[j], randomHues[i]];
     }
-
     randomHues.forEach(hue => {
         palette.push(hsvToRgb(hue, saturation, value));
     });
@@ -98,7 +99,6 @@ function getInitialLines() {
     const h = size * Math.sqrt(3) / 2;
     const startX = (canvas.width - size) / 2;
     const startY = (canvas.height * 2) / 3;
-
     return [
         { x1: startX, y1: startY, x2: startX + size, y2: startY },
         { x1: startX + size, y1: startY, x2: startX + size / 2, y2: startY - h },
@@ -108,7 +108,7 @@ function getInitialLines() {
 
 function getColorByDepth(depth) {
     const colors = PALETTES[selectedPalette].colors;
-    return colors[depth];
+    return colors[Math.min(depth, colors.length - 1)]; 
 }
 
 function toggleDrawingMode() {
@@ -117,18 +117,26 @@ function toggleDrawingMode() {
     redraw();
 }
 
-// 修正: ratios配列を引数として受け取る
-function drawKochLine(p1, p2, depth, maxDepth, ratios) {
-    if (depth === maxDepth) {
+function drawKochLine(p1, p2, depth, maxDepth, pattern) {
+    if (depth >= maxDepth) {
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
         return;
     }
+    
+    let ratio;
+    if (depth < pattern.length) {
+        ratio = pattern[depth];
+    } else {
+        ratio = { ratioA: 0.333, ratioB: 0.333 };
+    }
 
-    // 修正: 引数から正しい比率を取得
-    const ratio = ratios[depth];
+    if (ratio.ratioA + ratio.ratioB >= 1.0) {
+        ratio = { ratioA: 0.333, ratioB: 0.333 };
+    }
+
     const dx = p2.x - p1.x;
     const dy = p2.y - p1.y;
 
@@ -141,56 +149,82 @@ function drawKochLine(p1, p2, depth, maxDepth, ratios) {
         y: pA.y + (pB.x - pA.x) * Math.sin(angle) + (pB.y - pA.y) * Math.cos(angle)
     };
 
-    // 修正: 次の再帰呼び出しにratiosを渡す
-    drawKochLine(p1, pA, depth + 1, maxDepth, ratios);
-    drawKochLine(pA, pC, depth + 1, maxDepth, ratios);
-    drawKochLine(pC, pB, depth + 1, maxDepth, ratios);
-    drawKochLine(pB, p2, depth + 1, maxDepth, ratios);
+    drawKochLine(p1, pA, depth + 1, maxDepth, pattern);
+    drawKochLine(pA, pC, depth + 1, maxDepth, pattern);
+    drawKochLine(pC, pB, depth + 1, maxDepth, pattern);
+    drawKochLine(pB, p2, depth + 1, maxDepth, pattern);
+}
+
+function generateChaosPatterns() {
+    chaosPatterns = [];
+    for (let i = 0; i < NUM_CHAOS_PATTERNS; i++) {
+        const pattern = [];
+        for (let d = 0; d <= MAX_DEPTH; d++) {
+            let ratioA = Math.random() * 0.45;
+            let ratioB = Math.random() * (0.9 - ratioA);
+            ratioB = Math.min(ratioB, 0.45);
+            pattern.push({ ratioA: parseFloat(ratioA.toFixed(3)), ratioB: parseFloat(ratioB.toFixed(3)) });
+        }
+        chaosPatterns.push(pattern);
+    }
 }
 
 function redraw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    
-    // 拡大縮小の変換を適用（中央を維持）
+
     ctx.save();
-    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.translate(canvas.width / 2 + offsetX, canvas.height / 2 + offsetY);
     ctx.scale(scale, scale);
     ctx.translate(-canvas.width / 2, -canvas.height / 2);
 
     const initialLines = getInitialLines();
 
-    if (persistentMode) {
-        for (let d = 0; d <= currentDepth; d++) {
-            ctx.strokeStyle = getColorByDepth(d);
+    if (isChaosMode) {
+        for (let i = 0; i < NUM_CHAOS_PATTERNS; i++) {
+            const patternIndex = chaosSelectionMap[i];
+            const selectedPattern = chaosPatterns[patternIndex];
+            ctx.strokeStyle = getColorByDepth(i);
             initialLines.forEach(line => {
-                // 修正: drawKochLineにratioHistoryを渡す
                 drawKochLine(
                     { x: line.x1, y: line.y1 },
                     { x: line.x2, y: line.y2 },
-                    0, d, ratioHistory
+                    0, currentDepth, selectedPattern
                 );
             });
         }
     } else {
-        ctx.strokeStyle = getColorByDepth(currentDepth);
-        initialLines.forEach(line => {
-            // 修正: drawKochLineにratioHistoryを渡す
+        if (persistentMode) {
+            for (let d = 0; d <= currentDepth; d++) {
+                ctx.strokeStyle = getColorByDepth(d);
+                initialLines.forEach(line => {
+                    drawKochLine(
+                        { x: line.x1, y: line.y1 },
+                        { x: line.x2, y: line.y2 },
+                        0, d, ratioHistory
+                    );
+                });
+            }
+        } else {
+            ctx.strokeStyle = getColorByDepth(currentDepth);
+            initialLines.forEach(line => {
             drawKochLine(
-                { x: line.x1, y: line.y1 },
-                { x: line.x2, y: line.y2 },
-                0, currentDepth, ratioHistory
-            );
-        });
+                    { x: line.x1, y: line.y1 },
+                    { x: line.x2, y: line.y2 },
+                    0, currentDepth, ratioHistory
+                );
+            });
+        }
     }
 
-    ctx.restore(); // 変換をリセット
+    ctx.restore();
 
-    increaseDepthBtn.disabled = (currentDepth >= MAX_DEPTH);
-    decreaseDepthBtn.disabled = (currentDepth <= 0);
+    ratioASlider.disabled = isChaosMode;
+    ratioBSlider.disabled = isChaosMode;
+    increaseDepthBtn.disabled = isChaosMode || (currentDepth >= MAX_DEPTH);
+    decreaseDepthBtn.disabled = isChaosMode || (currentDepth <= 0);
     depthDisplay.textContent = `現在の深さ: ${currentDepth} / ${MAX_DEPTH}`;
 }
 
-// パレットのDOM要素を再生成するヘルパー関数
 function recreatePaletteElements() {
     paletteContainer.innerHTML = '';
     for (const key in PALETTES) {
@@ -198,19 +232,16 @@ function recreatePaletteElements() {
         const paletteDiv = document.createElement('div');
         paletteDiv.className = 'color-palette';
         paletteDiv.dataset.palette = key;
-
         paletteData.colors.forEach(color => {
             const block = document.createElement('div');
             block.className = 'color-block';
             block.style.backgroundColor = color;
             paletteDiv.appendChild(block);
         });
-
         const label = document.createElement('div');
         label.className = 'color-label';
         label.textContent = paletteData.label;
         paletteDiv.appendChild(label);
-
         paletteContainer.appendChild(paletteDiv);
     }
     updatePaletteSelection(selectedPalette);
@@ -226,45 +257,50 @@ function updatePaletteSelection(key) {
     generateRandomBtn.style.display = (key === 'random-color') ? 'inline-block' : 'none';
 }
 
-// --- イベントリスナー ---
-
-// 描画コントロール
 ratioASlider.addEventListener('input', () => {
     ratioAValueSpan.textContent = ratioASlider.value;
+    if (!isChaosMode) {
+        ratioHistory[currentDepth] = { ratioA: parseFloat(ratioASlider.value), ratioB: parseFloat(ratioBSlider.value) };
+        redraw();
+    }
 });
 
 ratioBSlider.addEventListener('input', () => {
     ratioBValueSpan.textContent = ratioBSlider.value;
+    if (!isChaosMode) {
+        ratioHistory[currentDepth] = { ratioA: parseFloat(ratioASlider.value), ratioB: parseFloat(ratioBSlider.value) };
+        redraw();
+    }
 });
 
 increaseDepthBtn.addEventListener('click', () => {
-    const ratioA = parseFloat(ratioASlider.value);
-    const ratioB = parseFloat(ratioBSlider.value);
-
-    if (currentDepth < MAX_DEPTH && ratioA + ratioB < 1.0) {
-        ratioHistory.push({ ratioA, ratioB });
+    if (!isChaosMode && currentDepth < MAX_DEPTH) {
         currentDepth++;
+        ratioHistory[currentDepth] = { ratioA: parseFloat(ratioASlider.value), ratioB: parseFloat(ratioBSlider.value) };
         redraw();
     }
 });
 
 decreaseDepthBtn.addEventListener('click', () => {
-    if (currentDepth > 0) {
-        ratioHistory.pop();
+    if (!isChaosMode && currentDepth > 0) {
         currentDepth--;
+        ratioHistory.splice(currentDepth + 1);
+        const prevRatios = ratioHistory[currentDepth] || { ratioA: 0.333, ratioB: 0.333 };
+        ratioASlider.value = prevRatios.ratioA;
+        ratioBSlider.value = prevRatios.ratioB;
+        ratioAValueSpan.textContent = prevRatios.ratioA;
+        ratioBValueSpan.textContent = prevRatios.ratioB;
         redraw();
     }
 });
 
 toggleModeBtn.addEventListener('click', toggleDrawingMode);
 
-// パレット選択
 paletteContainer.addEventListener('click', (event) => {
     let target = event.target;
     while (target && !target.classList.contains('color-palette')) {
         target = target.parentElement;
     }
-
     if (target) {
         selectedPalette = target.dataset.palette;
         updatePaletteSelection(selectedPalette);
@@ -278,23 +314,67 @@ generateRandomBtn.addEventListener('click', () => {
     redraw();
 });
 
-// マウスホイールでの拡大縮小機能
+generateChaosFractalBtn.addEventListener('click', () => {
+    isChaosMode = !isChaosMode;
+    generateChaosFractalBtn.textContent = isChaosMode ? '通常フラクタルに戻す' : 'バグ技コッホ曲線を生成';
+    if (isChaosMode) {
+        chaosSelectionMap = [];
+        for (let i = 0; i < NUM_CHAOS_PATTERNS; i++) {
+            const randomIndex = Math.floor(Math.random() * NUM_CHAOS_PATTERNS);
+            chaosSelectionMap.push(randomIndex);
+        }
+        currentDepth = 5;
+    } else {
+        currentDepth = 0;
+        ratioHistory = [];
+        for(let i=0; i<=MAX_DEPTH; i++) {
+            ratioHistory.push({ ratioA: 0.333, ratioB: 0.333 });
+        }
+        ratioASlider.value = 0.333;
+        ratioBSlider.value = 0.333;
+        ratioAValueSpan.textContent = 0.333;
+        ratioBValueSpan.textContent = 0.333;
+    }
+    redraw();
+});
+
+canvas.addEventListener('mousedown', (event) => {
+    if (event.button === 0) {
+        lastTouchPos = { x: event.clientX, y: event.clientY };
+    }
+});
+
+canvas.addEventListener('mousemove', (event) => {
+    if (lastTouchPos) {
+        const dx = event.clientX - lastTouchPos.x;
+        const dy = event.clientY - lastTouchPos.y;
+        offsetX += dx;
+        offsetY += dy;
+        lastTouchPos = { x: event.clientX, y: event.clientY };
+        redraw();
+    }
+});
+
+canvas.addEventListener('mouseup', () => {
+    lastTouchPos = null;
+});
+
+canvas.addEventListener('mouseleave', () => {
+    lastTouchPos = null;
+});
+
 canvas.addEventListener('wheel', (event) => {
     event.preventDefault();
     const scaleFactor = 1.1;
     const delta = Math.sign(event.deltaY);
-
-    if (delta > 0) { // 縮小
+    if (delta > 0) {
         scale /= scaleFactor;
-    } else { // 拡大
+    } else {
         scale *= scaleFactor;
     }
-
-    scale = Math.min(scale, 1.0);
     redraw();
 });
 
-// タッチイベントでの拡大縮小機能 (ピンチイン/アウト)
 canvas.addEventListener('touchstart', (event) => {
     if (event.touches.length === 2) {
         const touch1 = event.touches[0];
@@ -303,6 +383,8 @@ canvas.addEventListener('touchstart', (event) => {
             Math.pow(touch2.clientX - touch1.clientX, 2) +
             Math.pow(touch2.clientY - touch1.clientY, 2)
         );
+    } else if (event.touches.length === 1) {
+        lastTouchPos = { x: event.touches[0].clientX, y: event.touches[0].clientY };
     }
 });
 
@@ -314,22 +396,25 @@ canvas.addEventListener('touchmove', (event) => {
             Math.pow(touch2.clientX - touch1.clientX, 2) +
             Math.pow(touch2.clientY - touch1.clientY, 2)
         );
-
         const scaleChange = currentDistance / initialDistance;
         scale = scale * scaleChange;
-        
-        scale = Math.min(scale, 1.0);
-
         initialDistance = currentDistance;
+        redraw();
+    } else if (event.touches.length === 1 && lastTouchPos) {
+        const dx = event.touches[0].clientX - lastTouchPos.x;
+        const dy = event.touches[0].clientY - lastTouchPos.y;
+        offsetX += dx;
+        offsetY += dy;
+        lastTouchPos = { x: event.touches[0].clientX, y: event.touches[0].clientY };
         redraw();
     }
 });
 
 canvas.addEventListener('touchend', () => {
     initialDistance = null;
+    lastTouchPos = null;
 });
 
-// 画像保存機能
 saveImageBtn.addEventListener('click', () => {
     const dataURL = canvas.toDataURL('image/png');
     const link = document.createElement('a');
@@ -342,4 +427,10 @@ saveImageBtn.addEventListener('click', () => {
 
 // 初期化
 recreatePaletteElements();
+// 8種類のパターンを事前に生成
+generateChaosPatterns();
+// 通常モードの初期状態を設定
+for(let i=0; i<=MAX_DEPTH; i++) {
+    ratioHistory.push({ ratioA: 0.333, ratioB: 0.333 });
+}
 redraw();
