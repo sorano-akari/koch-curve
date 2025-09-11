@@ -180,19 +180,21 @@ function redraw() {
     const initialLines = getInitialLines();
 
     if (isChaosMode) {
-        for (let i = 0; i < NUM_CHAOS_PATTERNS; i++) {
-            const patternIndex = chaosSelectionMap[i];
+        // バグ技モードでは、深度0からMAX_DEPTHまでをすべて重ねて描画する
+        for (let d = 0; d <= MAX_DEPTH; d++) {
+            const patternIndex = chaosSelectionMap[d];
             const selectedPattern = chaosPatterns[patternIndex];
-            ctx.strokeStyle = getColorByDepth(i);
+            ctx.strokeStyle = getColorByDepth(d);
             initialLines.forEach(line => {
                 drawKochLine(
                     { x: line.x1, y: line.y1 },
                     { x: line.x2, y: line.y2 },
-                    0, currentDepth, selectedPattern
+                    0, d, selectedPattern
                 );
             });
         }
     } else {
+        // 通常モードの描画ロジック
         if (persistentMode) {
             for (let d = 0; d <= currentDepth; d++) {
                 ctx.strokeStyle = getColorByDepth(d);
@@ -220,8 +222,9 @@ function redraw() {
 
     ratioASlider.disabled = isChaosMode;
     ratioBSlider.disabled = isChaosMode;
-    increaseDepthBtn.disabled = isChaosMode || (currentDepth >= MAX_DEPTH);
-    decreaseDepthBtn.disabled = isChaosMode || (currentDepth <= 0);
+    // バグ技モードでは深度ボタンを無効にする
+    increaseDepthBtn.disabled = isChaosMode;
+    decreaseDepthBtn.disabled = isChaosMode;
     depthDisplay.textContent = `現在の深さ: ${currentDepth} / ${MAX_DEPTH}`;
 }
 
@@ -318,12 +321,13 @@ generateChaosFractalBtn.addEventListener('click', () => {
     isChaosMode = !isChaosMode;
     generateChaosFractalBtn.textContent = isChaosMode ? '通常フラクタルに戻す' : 'バグ技コッホ曲線を生成';
     if (isChaosMode) {
+        // バグ技モードに切り替える際、深度ごとに異なるランダムパターンを選択
         chaosSelectionMap = [];
-        for (let i = 0; i < NUM_CHAOS_PATTERNS; i++) {
+        for (let i = 0; i <= MAX_DEPTH; i++) {
             const randomIndex = Math.floor(Math.random() * NUM_CHAOS_PATTERNS);
             chaosSelectionMap.push(randomIndex);
         }
-        currentDepth = 5;
+        currentDepth = MAX_DEPTH; // 表示深度を8に固定
     } else {
         currentDepth = 0;
         ratioHistory = [];
@@ -372,6 +376,7 @@ canvas.addEventListener('wheel', (event) => {
     } else {
         scale *= scaleFactor;
     }
+    scale = Math.min(scale, 1.0);
     redraw();
 });
 
@@ -398,6 +403,7 @@ canvas.addEventListener('touchmove', (event) => {
         );
         const scaleChange = currentDistance / initialDistance;
         scale = scale * scaleChange;
+        scale = Math.min(scale, 1.0);
         initialDistance = currentDistance;
         redraw();
     } else if (event.touches.length === 1 && lastTouchPos) {
